@@ -24,7 +24,7 @@ To disable the mod, clear its checkbox on the **Mods** tab and restart the game.
 | Yellow `[NEW]` | Your profile has neither uploaded the recipe nor earned it as a level reward. |
 | Neutral `[?]` | The plugin could not verify ownership for this row. |
 
-In the Hub, a level-unlocked recipe can show `[OWNED]` and still be offered for upload. The game's upload queue only checks prior uploads. If the upload panel covers the rows, reopen CHIPR to see the updated markers.
+In the Hub, a level-unlocked recipe can show `[OWNED]` and still be offered for upload. The game's upload queue only checks prior uploads.
 
 ## Build from source
 
