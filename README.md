@@ -1,6 +1,8 @@
 # CHIPR Blueprint Indicators
 
-CHIPR Blueprint Indicators **1.0.0** shows which SpawnR blueprint recipes you already own when you insert a CHIP in the Hub or Facility.
+This mod is for the H3VR2 PC port [RETUBED](https://github.com/TimBuckrue/RETUBED).
+
+CHIPR Blueprint Indicators **1.0.0** shows which SpawnR blueprint recipes you already own on CHIPs in Hub and Facility VendOs.
 
 **Tested on RETUBED 0.2.14 with H3VR2 v200596 (20261210B).** The plugin uses BepInEx 5.4.23.6 and HarmonyX 2.9.0. It checks the installed game assemblies and leaves the indicators disabled if they differ from the supported build. H3VR2 v200599 is untested.
 
