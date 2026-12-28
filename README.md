@@ -2,9 +2,9 @@
 
 This mod is for the H3VR2 PC port [RETUBED](https://github.com/TimBuckrue/RETUBED).
 
-CHIPR Blueprint Indicators **1.0.0** shows which SpawnR blueprint recipes you already own on CHIPs in Hub and Facility VendOs.
+CHIPR Blueprint Indicators shows which SpawnR blueprint recipes you already own on CHIPs in Hub and Facility VendOs.
 
-**Tested on RETUBED 0.2.14 with H3VR2 v200596 (20261210B).** The plugin uses BepInEx 5.4.23.6 and HarmonyX 2.9.0. It checks the installed game assemblies and leaves the indicators disabled if they differ from the supported build. H3VR2 v200599 is untested.
+**Playtested on RETUBED 0.2.14 with H3VR2 v200596 (20261210B).** The plugin uses BepInEx 5.4.23.6 and HarmonyX 2.9.0. Starting with **1.0.1**, it checks the CHIPR methods, fields and item-row code it uses at startup. A game update can work if those checks still pass. If they fail, CHIPR keeps its stock labels and the plugin logs the reason in `LogOutput.log`. In-game verification of the updated row binding on RETUBED 0.3.4 with H3VR2 v200609 is pending.
 
 ## Download and install
 
@@ -35,6 +35,8 @@ From the repository folder in PowerShell, pass the path to your RETUBED installa
 ```
 
 The script uses RETUBED's bundled compiler and writes `dist\ChiprBlueprintIndicators.dll`.
+
+For local iterations, pass `-Revision 2` to write the DLL under `dist\local-r2\`. The plugin logs its full build label, such as `1.0.1-r2`. Build without `-Revision` to create the release DLL.
 
 ## Credits
 

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using BepInEx;
 using BepInEx.Configuration;
 using Footlong;
@@ -14,8 +16,8 @@ using UnityEngine.SceneManagement;
 [assembly: AssemblyCompany("CHIPR Blueprint Indicators")]
 [assembly: AssemblyDescription("Shows permanent blueprint ownership in Hub and Facility CHIPR.")]
 [assembly: AssemblyVersion(ChiprBlueprintIndicators.Plugin.Version)]
-[assembly: AssemblyFileVersion(ChiprBlueprintIndicators.Plugin.Version + ".0")]
-[assembly: AssemblyInformationalVersion(ChiprBlueprintIndicators.Plugin.Version)]
+[assembly: AssemblyFileVersion(ChiprBlueprintIndicators.Plugin.Version + "." + ChiprBlueprintIndicators.LocalBuild.FileRevision)]
+[assembly: AssemblyInformationalVersion(ChiprBlueprintIndicators.Plugin.BuildVersion)]
 
 namespace ChiprBlueprintIndicators
 {
@@ -23,7 +25,8 @@ namespace ChiprBlueprintIndicators
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Guid = "chipr.blueprint-indicators";
-        internal const string Version = "1.0.0";
+        internal const string Version = "1.0.1";
+        internal const string BuildVersion = Version + LocalBuild.Suffix;
         private static Plugin instance;
         private readonly Dictionary<ChipR, View> views = new Dictionary<ChipR, View>();
         private readonly List<ChipR> closedViews = new List<ChipR>();
@@ -77,11 +80,11 @@ namespace ChiprBlueprintIndicators
                     Logger.LogWarning("Other CHIPR iterator patch owners: " + string.Join(", ", existing.Owners));
                 harmony.Patch(members.MoveNext,
                     prefix: new HarmonyMethod(typeof(Plugin), nameof(BeforeMoveNext)),
-                    postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterMoveNext)));
+                    transpiler: new HarmonyMethod(typeof(Plugin), nameof(CaptureItemLabelWrite)));
                 harmony.Patch(members.Closed, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterClosed)));
                 SaveManager.ActiveProfileChanged += ProfileChanged;
                 SceneManager.sceneUnloaded += SceneUnloaded;
-                Logger.LogInfo($"CHIPR {Version} ready for supported H3VR2 v200596. Hub and Facility modes.");
+                Logger.LogInfo($"CHIPR {BuildVersion} ready. Verified CHIPR row layout. Hub and Facility modes.");
             }
             catch (Exception ex)
             {
@@ -91,20 +94,45 @@ namespace ChiprBlueprintIndicators
             }
         }
 
-        private static void BeforeMoveNext(object __instance, out int __state)
+        private static void BeforeMoveNext(object __instance)
         {
-            __state = -1;
             if (!instance)
                 return;
-            try { __state = instance.TrackIteration(__instance); }
+            try { instance.TrackIteration(__instance); }
             catch (Exception ex) { instance.WarnOnce(ex); }
         }
 
-        private static void AfterMoveNext(object __instance, bool __result, int __state)
+        private static IEnumerable<CodeInstruction> CaptureItemLabelWrite(IEnumerable<CodeInstruction> instructions)
         {
-            if (!instance || !__result || __state < 0)
+            var code = instructions.ToList();
+            var caption = code.FindIndex(IsItemCaption);
+            var setter = typeof(ChipRLabel).GetProperty(nameof(ChipRLabel.Text))?.GetSetMethod();
+            var write = caption < 0 || setter == null ? -1 :
+                code.FindIndex(caption + 1, instruction => instruction.Calls(setter));
+            if (caption < 0 || caption != code.FindLastIndex(IsItemCaption) ||
+                write < 0 || code[write].blocks.Count != 0)
+                throw new InvalidOperationException("The live CHIPR patch could not identify the item label write.");
+
+            // The original stack already holds the label and caption. Pass the iterator as the third argument.
+            var writeItemLabel = typeof(Plugin).GetMethod(nameof(WriteItemLabel), BindingFlags.Static | BindingFlags.NonPublic);
+            if (writeItemLabel == null)
+                throw new MissingMethodException(typeof(Plugin).FullName, nameof(WriteItemLabel));
+            var loadIterator = new CodeInstruction(OpCodes.Ldarg_0);
+            loadIterator.labels.AddRange(code[write].labels);
+            code[write] = new CodeInstruction(OpCodes.Call, writeItemLabel);
+            code.Insert(write, loadIterator);
+            return code;
+        }
+
+        private static bool IsItemCaption(CodeInstruction instruction) =>
+            instruction.opcode == OpCodes.Ldstr && Equals(instruction.operand, "ITEM [");
+
+        private static void WriteItemLabel(ChipRLabel label, string caption, object iterator)
+        {
+            label.Text = caption;
+            if (!instance)
                 return;
-            try { instance.BindItemYield(__instance, __state); }
+            try { instance.BindItemRow(iterator, label, caption); }
             catch (Exception ex) { instance.WarnOnce(ex); }
         }
 
@@ -116,19 +144,17 @@ namespace ChiprBlueprintIndicators
             catch (Exception ex) { instance.WarnOnce(ex); }
         }
 
-        private int TrackIteration(object iterator)
+        private void TrackIteration(object iterator)
         {
+            if ((int)members.State.GetValue(iterator) != 0)
+                return;
             var app = (ChipR)members.App.GetValue(iterator);
-            if (!app)
-                return -1;
-            if (views.TryGetValue(app, out var view) && ReferenceEquals(view.Iterator, iterator))
-                return view.Container ? view.Container.childCount : -1;
-            if ((int)members.State.GetValue(iterator) != 0 || !IsSupportedChipR(app))
-                return -1;
+            if (!app || !IsSupportedChipR(app))
+                return;
 
             var container = (Transform)members.Container.GetValue(app);
             if (!container)
-                return -1;
+                return;
             Forget(app);
             views.Add(app, new View
             {
@@ -136,7 +162,6 @@ namespace ChiprBlueprintIndicators
             });
             if (diagnostics.Value)
                 Diagnose(app.VendOS.InHubMode ? "Started a Hub CHIPR refresh." : "Started a Facility CHIPR refresh.");
-            return container.childCount;
         }
 
         private bool IsSupportedChipR(ChipR app)
@@ -159,10 +184,8 @@ namespace ChiprBlueprintIndicators
             return scene.GameModeDef == facilityMode;
         }
 
-        private void BindItemYield(object iterator, int previousChildren)
+        private void BindItemRow(object iterator, ChipRLabel label, string caption)
         {
-            if ((int)members.State.GetValue(iterator) != GameMembers.ItemYield)
-                return;
             var app = (ChipR)members.App.GetValue(iterator);
             if (!app || !views.TryGetValue(app, out var view) || !ReferenceEquals(view.Iterator, iterator) ||
                 !view.Container || !IsSupportedChipR(app))
@@ -176,24 +199,25 @@ namespace ChiprBlueprintIndicators
                 Diagnose($"Skipped item row whose CHIP binding changed at port {slot + 1}, item {index}.");
                 return;
             }
-            var count = view.Container.childCount;
-            var label = count > previousChildren ? view.Container.GetChild(count - 1).GetComponent<ChipRLabel>() : null;
-            var hasSpawnerDefinition = item.TryGetProperty(typeof(ItemSpawnerDef), out var property) &&
-                property is ItemSpawnerDef def && def;
-            var name = hasSpawnerDefinition ? ((ItemSpawnerDef)property).ItemName : item.name;
-            var expected = "<b>ITEM [" + index.ToString(CultureInfo.CurrentCulture) + "]</b>: " + name;
-            if (!label || !string.Equals(label.Text, expected, StringComparison.Ordinal))
+            if (!label || label.transform.parent != view.Container || !IsItemCaptionForIndex(caption, index))
             {
-                Diagnose($"Skipped a row whose label differed from the game template at port {slot + 1}, item {index}.");
+                Diagnose($"Skipped an item label with an unexpected parent or index at port {slot + 1}, item {index}.");
                 return;
             }
+            var original = label.Text;
+            if (string.IsNullOrEmpty(original))
+                return;
 
-            var row = new Row { Slot = slot, Index = index, Chip = chip, Item = item, Label = label, Original = expected };
+            var row = new Row { Slot = slot, Index = index, Chip = chip, Item = item, Label = label, Original = original };
             if (!view.ProgressionRead)
                 RefreshProgression(app, view);
             Paint(row, view.Progression);
             view.Rows.Add(row);
         }
+
+        private static bool IsItemCaptionForIndex(string caption, int index) =>
+            caption != null && caption.StartsWith(
+                "<b>ITEM [" + index.ToString(CultureInfo.CurrentCulture) + "]</b>: ", StringComparison.Ordinal);
 
         private static bool TryGetItem(ChipR app, int slot, CHIP chip, int index, out ItemDef item)
         {
